@@ -216,6 +216,36 @@ contract GuildHandler is Test, IExternalBadgeAnchor {
         badge.owner = to;
     }
 
+    /// @dev One list taken with the recovery left standing, which the wallet then cancels.
+    function recoverBatch(uint256 seed, uint256 recipient) external {
+        uint256[] memory ids = new uint256[](1);
+        ids[0] = _id(seed);
+        Badge storage badge = badges[ids[0]];
+        address wallet = badge.owner;
+        address to = _other(wallet, recipient);
+        _approve(wallet, to, true);
+        uint256 ready = vm.getBlockTimestamp() + 2 days;
+        vm.warp(ready - 1);
+        vm.prank(to);
+        vm.expectRevert(abi.encodeWithSelector(Guild.RecoveryNotReady.selector, ready));
+        guild.executeBadgeRecoveryBatch(wallet, ids);
+        vm.warp(vm.getBlockTimestamp() + 1);
+        vm.prank(to);
+        guild.executeBadgeRecoveryBatch(wallet, ids);
+        badge.owner = to;
+        // A batch does not spend the recovery: same epoch, same new wallet, same ready time.
+        assertEq(guild.epoch(wallet), epochs[wallet]);
+        (address standing, uint256 readyAt) = guild.recoveryOf(wallet);
+        assertEq(standing, to);
+        assertEq(readyAt, ready);
+        vm.prank(wallet);
+        guild.cancelRecovery();
+        ++epochs[wallet];
+        vm.prank(to);
+        vm.expectRevert(abi.encodeWithSelector(Guild.NoRecovery.selector, wallet));
+        guild.executeBadgeRecoveryBatch(wallet, ids);
+    }
+
     function checkModel() external view {
         uint256[4] memory minted;
         uint256[4] memory locked;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.24;
+pragma solidity 0.8.26;
 
 /// @title IScoreboardHook
 /// @notice Read side of a scoreboard that gates the GAME_LEADERS cohort.

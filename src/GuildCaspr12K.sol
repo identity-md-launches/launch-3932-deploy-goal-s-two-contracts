@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.24;
+pragma solidity 0.8.26;
 
 import {ERC721} from "@openzeppelin/contracts/token/ERC721/ERC721.sol";
 import {Base64} from "@openzeppelin/contracts/utils/Base64.sol";
@@ -62,8 +62,10 @@ contract GuildCaspr12K is ERC721, IERC4906, IERC5192 {
     event RecoveryScheduled(address indexed wallet, address indexed newWallet, uint256 epoch, uint256 readyAt);
     /// @notice Emitted when the wallet cancels. `epoch` is the new epoch.
     event RecoveryCancelled(address indexed wallet, uint256 epoch);
-    /// @notice Emitted when badges are recovered. `epoch` is the new epoch.
+    /// @notice Emitted when badges are recovered and the recovery ends. `epoch` is the new epoch.
     event RecoveryExecuted(address indexed wallet, address indexed newWallet, uint256 epoch, uint256[] tokenIds);
+    /// @notice Emitted when badges are recovered and the recovery stands. `epoch` is unchanged.
+    event RecoveryBatchExecuted(address indexed wallet, address indexed newWallet, uint256 epoch, uint256[] tokenIds);
 
     /// @notice A constructor argument is the zero address.
     error ZeroAddress();
@@ -264,8 +266,8 @@ contract GuildCaspr12K is ERC721, IERC4906, IERC5192 {
     /// @notice As a guardian of `wallet`, approve moving its badges to `newWallet`.
     /// @dev A guardian has one standing approval, and a later one replaces it. The second approval on
     ///      one new wallet starts the timelock and uses up every approval given so far. A scheduled
-    ///      recovery stands until it is executed, the wallet voids it, or two approvals given after it
-    ///      on another new wallet replace it with a fresh timelock.
+    ///      recovery stands until {executeBadgeRecovery} ends it, the wallet voids it, or two approvals
+    ///      given after it on another new wallet replace it with a fresh timelock.
     function initiateOrApproveRecovery(address wallet, address newWallet) external {
         address[3] memory guardians = _guardians[wallet];
         if (msg.sender != guardians[0] && msg.sender != guardians[1] && msg.sender != guardians[2]) {
@@ -310,22 +312,24 @@ contract GuildCaspr12K is ERC721, IERC4906, IERC5192 {
 
     /// @notice As the approved new wallet, take the listed badges of `wallet` after the timelock.
     /// @dev Lock states, anchors and counts stay as they are. One execution ends the recovery: badges
-    ///      left out of the list need a new quorum and timelock.
+    ///      left out of the list need a new quorum and timelock. A wallet holding more badges than one
+    ///      transaction can move is emptied with {executeBadgeRecoveryBatch} first.
     function executeBadgeRecovery(address wallet, uint256[] calldata tokenIds) external {
-        Recovery memory recovery = _recoveries[wallet][epoch[wallet]];
-        if (recovery.newWallet == address(0)) revert NoRecovery(wallet);
-        if (msg.sender != recovery.newWallet) revert NotNewWallet(msg.sender, recovery.newWallet);
-        if (block.timestamp < recovery.readyAt) revert RecoveryNotReady(recovery.readyAt);
-        if (tokenIds.length == 0) revert EmptyTokenList();
-
+        address newWallet = _requireExecutableRecovery(wallet, tokenIds.length);
         uint256 newEpoch = ++epoch[wallet];
-        for (uint256 i; i < tokenIds.length; ++i) {
-            address owner = _requireOwned(tokenIds[i]);
-            if (owner != wallet) revert ERC721IncorrectOwner(wallet, tokenIds[i], owner);
-            // Past the lock check of this contract's own _update, the only place that skips it.
-            super._update(recovery.newWallet, tokenIds[i], address(0));
-        }
-        emit RecoveryExecuted(wallet, recovery.newWallet, newEpoch, tokenIds);
+        _moveRecovered(wallet, newWallet, tokenIds);
+        emit RecoveryExecuted(wallet, newWallet, newEpoch, tokenIds);
+    }
+
+    /// @notice As the approved new wallet, take the listed badges of `wallet` after the timelock and
+    ///         leave the recovery standing for the next list.
+    /// @dev The same quorum, timelock, caller and list rules as {executeBadgeRecovery}; only the epoch
+    ///      is not raised. The recovery stands until {executeBadgeRecovery} ends it, the wallet cancels
+    ///      it or names new guardians, or two fresh approvals on another new wallet replace it.
+    function executeBadgeRecoveryBatch(address wallet, uint256[] calldata tokenIds) external {
+        address newWallet = _requireExecutableRecovery(wallet, tokenIds.length);
+        _moveRecovered(wallet, newWallet, tokenIds);
+        emit RecoveryBatchExecuted(wallet, newWallet, epoch[wallet], tokenIds);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -499,6 +503,26 @@ contract GuildCaspr12K is ERC721, IERC4906, IERC5192 {
         --cohortLockedCount[badge.cohort];
         emit Unlocked(tokenId);
         emit MetadataUpdate(tokenId);
+    }
+
+    /// @dev The checks every recovery execution makes, in this order. Returns the approved new wallet.
+    function _requireExecutableRecovery(address wallet, uint256 listLength) private view returns (address) {
+        Recovery memory recovery = _recoveries[wallet][epoch[wallet]];
+        if (recovery.newWallet == address(0)) revert NoRecovery(wallet);
+        if (msg.sender != recovery.newWallet) revert NotNewWallet(msg.sender, recovery.newWallet);
+        if (block.timestamp < recovery.readyAt) revert RecoveryNotReady(recovery.readyAt);
+        if (listLength == 0) revert EmptyTokenList();
+        return recovery.newWallet;
+    }
+
+    /// @dev Moves the wallet's listed badges as they are, or reverts if one is not the wallet's.
+    function _moveRecovered(address wallet, address newWallet, uint256[] calldata tokenIds) private {
+        for (uint256 i; i < tokenIds.length; ++i) {
+            address owner = _requireOwned(tokenIds[i]);
+            if (owner != wallet) revert ERC721IncorrectOwner(wallet, tokenIds[i], owner);
+            // Past the lock check of this contract's own _update, the only place that skips it.
+            super._update(newWallet, tokenIds[i], address(0));
+        }
     }
 
     function _requireBadgeOwner(uint256 tokenId) private view {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.24;
+pragma solidity 0.8.26;
 
 /// @title ERC-4906: Metadata Update Extension
 /// @dev Events only. The ERC declares this `is IERC165, IERC721`; those bases are left to the

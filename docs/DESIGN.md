@@ -74,9 +74,11 @@ from section 4 of the public spec and the build brief. Rules marked **[added]** 
 - `executeBadgeRecovery(wallet, tokenIds)` works from exactly 2 days after the quorum (`RecoveryNotReady`).
 - **[added]** Only the approved new wallet can execute (`NotNewWallet`). So nobody can spend the recovery on a partial list, and nothing moves to an address no one controls.
 - It moves the listed badges, locked or not, and keeps lock state, anchor and counts. Token approvals are cleared. The list must not be empty (`EmptyTokenList`), and every badge must be the wallet's, or all of it reverts.
-- **[added]** One execution ends the recovery, so list every badge. What is left out needs a new quorum and 2 days.
+- **[added]** One `executeBadgeRecovery` ends the recovery. What is left out after it needs a new quorum and 2 days.
+- **[added at launch, audit AUD-1]** `executeBadgeRecoveryBatch(wallet, tokenIds)` checks and moves its list exactly as `executeBadgeRecovery` does, but leaves the recovery standing: the epoch, the new wallet and the ready time do not change, and it emits `RecoveryBatchExecuted`. Moving a badge costs about 11,000 gas and Sepolia caps a transaction at 16,777,216 gas (EIP-7825), so one call cannot move more than about 1,500 badges, while nothing limits how many a wallet holds. The new wallet takes lists of up to 1,000 badges with the batch call and the last list with `executeBadgeRecovery`, all on one quorum and one 2 days.
+- **[added at launch]** Between lists nothing else changes: the wallet can still cancel or name new guardians, which ends the recovery, and two fresh approvals on another new wallet still replace it and start a fresh 2 days. A recovery left standing after a batch covers badges the wallet acquires later, as every scheduled recovery does, until one of these or `executeBadgeRecovery` ends it.
 - `cancelRecovery()` is the wallet's alone, before or after the quorum. **[added]** With no approval standing and nothing scheduled it reverts `NoRecovery`.
-- `epoch(wallet)` rises by one on new guardians, cancel and execute, never falls, and voids every earlier approval.
+- `epoch(wallet)` rises by one on new guardians, cancel and `executeBadgeRecovery`, never falls, and voids every earlier approval. A batch does not raise it.
 - An approval does not name an epoch, so one sent before a cancel but mined after it counts in the new epoch. It is still one approval of two.
 - Recovery answers a lost key, not a stolen one: whoever holds the old key can still cancel, transfer or rename the guardians.
 - Two colluding guardians can take the badges of a wallet that does not cancel within 2 days. That is the trust a holder gives by naming them.
@@ -97,7 +99,7 @@ Functions that write:
 `bindAtDid(uint256,string)`, `setSwornTileLabel(uint256,bytes32)`, `lockAsBadge(uint256)`,
 `unlockFromBadge(uint256)`, `lockToExternalBadge(uint256,address)`, `unlockFromExternalBadge(uint256)`,
 `setGuardians(address[3])`, `initiateOrApproveRecovery(address,address)`, `cancelRecovery()`,
-`executeBadgeRecovery(address,uint256[])`, and ERC-721's `approve`, `setApprovalForAll`, `transferFrom` and
+`executeBadgeRecovery(address,uint256[])`, `executeBadgeRecoveryBatch(address,uint256[])`, and ERC-721's `approve`, `setApprovalForAll`, `transferFrom` and
 both `safeTransferFrom`.
 
 Views in the spec:
@@ -112,7 +114,7 @@ Views **[added]**:
 `recoveryApprovalOf(address wallet, address guardian)`, `recoveryOf(address)` (`newWallet`, `readyAt`).
 
 Events: `BadgeMinted`, `ExternalAnchorSet`, `AtDidBound`, `TileLabelSet`, `GuardiansSet`,
-`RecoveryApproved`, `RecoveryScheduled`, `RecoveryCancelled`, `RecoveryExecuted`; ERC-5192 `Locked`,
+`RecoveryApproved`, `RecoveryScheduled`, `RecoveryCancelled`, `RecoveryExecuted`, `RecoveryBatchExecuted`; ERC-5192 `Locked`,
 `Unlocked`; ERC-4906 `MetadataUpdate`, `BatchMetadataUpdate`; ERC-721 `Transfer`, `Approval`, `ApprovalForAll`.
 
 Errors: `ZeroAddress`, `NotAuthority`, `CohortSoldOut`, `NotQualified`, `AlreadyMintedGameLeader`,
@@ -123,6 +125,7 @@ Errors: `ZeroAddress`, `NotAuthority`, `CohortSoldOut`, `NotQualified`, `Already
 
 ## Measured
 
-With solc 0.8.26 and the repository's `foundry.toml`: runtime size 18,324 bytes (limit 24,576), and about
-195,000 gas for the dearest `tokenURI` call among the nine faces of plain badges, before a DID or label.
-Another compiler version gives slightly different figures.
+The sources fix `pragma solidity 0.8.26`, so forge builds them with that release and no other (audit AUD-2).
+With it and the repository's `foundry.toml`: runtime size 18,533 bytes (limit 24,576; 18,324 before
+`executeBadgeRecoveryBatch`), and about 195,000 gas for the dearest `tokenURI` call among the nine faces of
+plain badges, before a DID or label.

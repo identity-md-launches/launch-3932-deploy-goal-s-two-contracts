@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.24;
+pragma solidity 0.8.26;
 
 /// @title IExternalBadgeAnchor
 /// @notice External contract a holder may opt in to as the judge of when a badge can be unlocked.

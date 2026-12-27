@@ -20,7 +20,7 @@ contract GuildInvariantTest is Test {
         handler.mintProof(0);
         handler.checkModel();
 
-        bytes4[] memory actions = new bytes4[](11);
+        bytes4[] memory actions = new bytes4[](12);
         actions[0] = handler.mintImd.selector;
         actions[1] = handler.mintProof.selector;
         actions[2] = handler.mintLeader.selector;
@@ -32,6 +32,7 @@ contract GuildInvariantTest is Test {
         actions[8] = handler.setGuardians.selector;
         actions[9] = handler.recover.selector;
         actions[10] = handler.cancel.selector;
+        actions[11] = handler.recoverBatch.selector;
         targetContract(address(handler));
         targetSelector(FuzzSelector(address(handler), actions));
     }

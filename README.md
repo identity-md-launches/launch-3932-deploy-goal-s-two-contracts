@@ -35,7 +35,8 @@ Full signatures, return types, events and errors are in the [collection ABI](doc
 
 1. Call `setGuardians(address[3])` with three distinct nonzero addresses other than yourself. Read `guardiansOf(wallet)` and `epoch(wallet)`.
 2. Two guardians call `initiateOrApproveRecovery(address wallet,address newWallet)` for the same nonzero destination distinct from the original wallet. Quorum starts the two-day delay. Read `RECOVERY_QUORUM()`, `RECOVERY_DELAY()`, `recoveryApprovalOf(wallet,guardian)` and `recoveryOf(wallet)` (destination and ready time).
-3. The original wallet can call `cancelRecovery()` even after the delay. From the ready time, the destination can call `executeBadgeRecovery(address wallet,uint256[] tokenIds)`. Include every intended badge in one call. Ownership moves with lock states, anchors, weights and counts intact. Token approvals clear. Guardian replacement, cancellation and execution each increment the epoch and invalidate earlier recorded approvals.
+3. The original wallet can call `cancelRecovery()` even after the delay. From the ready time, the destination can call `executeBadgeRecovery(address wallet,uint256[] tokenIds)`, which ends the recovery: include every remaining badge in it. Ownership moves with lock states, anchors, weights and counts intact. Token approvals clear. Guardian replacement, cancellation and `executeBadgeRecovery` each increment the epoch and invalidate earlier recorded approvals.
+4. A wallet with more badges than one transaction can move (about 11,000 gas each under Sepolia's 16,777,216 gas cap) is emptied in several calls. The destination first calls `executeBadgeRecoveryBatch(address wallet,uint256[] tokenIds)` with lists of up to 1,000 badges. It follows the same rules and moves badges the same way, emits `RecoveryBatchExecuted` and leaves the recovery, its ready time and the epoch as they are. The last list goes through `executeBadgeRecovery`. The original wallet can cancel between lists.
 
 Two colluding guardians can recover badges if the holder fails to cancel. A compromised old key can still cancel or replace guardians. A pending vote mined after cancellation counts in the new epoch. Recovery can move even externally locked badges without anchor consent, so anchors should check current ownership.
 
@@ -53,12 +54,12 @@ The [fixture](test/fixtures/CASPr.shape.json) mirrors [CASPr.shape.json](https:/
 - Rebinding frees the previous DID. Reusing the current DID reverts. Transfer to a different wallet frees the DID and emits `AtDidBound` with an empty string. Self-transfer and recovery retain it. Labels follow the token and zero clears a label.
 - The avatar hash is `keccak256(abi.encode(tokenIds, faces, labels))` using ordered `uint256[]`, `uint8[]`, `bytes32[]`. Repeats work. Empty lists and nonexistent tokens revert.
 - Unlock before switching lock types. Anchors must have code. Approvals can be granted while locked and become usable on unlock.
-- Guardians can be replaced as a set. Each holds one standing vote, replaceable by changing destination. Scheduling consumes all votes. Only two fresh votes for another destination replace a schedule and restart the delay. Schedules never expire and cover later acquisitions. Cancellation needs a vote or schedule. Only the destination can execute, once, on a nonempty list of owned tokens. Omitted tokens require another quorum and delay.
+- Guardians can be replaced as a set. Each holds one standing vote, replaceable by changing destination. Scheduling consumes all votes. Only two fresh votes for another destination replace a schedule and restart the delay. Schedules never expire and cover later acquisitions. Cancellation needs a vote or schedule. Only the destination can execute, on a nonempty list of owned tokens. `executeBadgeRecovery` ends the recovery, and tokens omitted by then require another quorum and delay. `executeBadgeRecoveryBatch` moves a list and leaves the recovery standing for the next one.
 - Extra views expose wiring, game mint history, reverse DID lookup, anchors and recovery state. See the [interface list](docs/DESIGN.md#interface).
 
 ## Build and test offline
 
-This report used Forge 1.9.0 and **solc 0.8.26**, Cancun, via IR, optimizer 200 runs and no bytecode metadata hash. Install a compatible compiler locally before working offline. The project selects an installed compatible version automatically. Use the same compiler for deployment and verification.
+This report used Forge 1.9.0 and **solc 0.8.26**, Cancun, via IR, optimizer 200 runs and no bytecode metadata hash. Install solc 0.8.26 locally before working offline. Every source under `src/` fixes `pragma solidity 0.8.26`, so forge builds the deployed contracts with that release only. Use it for verification as well.
 
 ```sh
 forge fmt --check
@@ -71,7 +72,30 @@ forge inspect SepoliaMockScoreboardHook abi --json > docs/abi/SepoliaMockScorebo
 
 The full suite includes unit, regression, fuzz and invariant tests. The repository vendors forge-std v1.18.0 and OpenZeppelin Contracts v5.7.0 as plain files.
 
-## Deploy on Sepolia
+## Launch
+
+The launch is contracts only. Its factory creates two contracts in one transaction, in this order, sends no ETH and makes no call after creation:
+
+| Contract | Constructor arguments |
+|---|---|
+| `SepoliaMockScoreboardHook` | none |
+| `GuildCaspr12K` | `scoreboardHook_` = the `SepoliaMockScoreboardHook` created just before it, `authority_` = `0x293a101C65A367263141E0F354f1c6fCD190CEf3` |
+
+Nothing else is deployed: no ERC-20, pool, Safe or proxy, and neither contract has an owner or admin. [LaunchRehearsal.t.sol](test/deploy/LaunchRehearsal.t.sol) rehearses this. [ADAPTATION.md](ADAPTATION.md) lists what changed for the launch and why.
+
+### After launch
+
+The deployment handoff gives both addresses and their deployment transaction. Read the wiring back from any Sepolia RPC:
+
+```sh
+cast call "$GUILD" "scoreboardHook()(address)" --rpc-url "$SEPOLIA_RPC_URL"   # the deployed SepoliaMockScoreboardHook
+cast call "$GUILD" "authority()(address)" --rpc-url "$SEPOLIA_RPC_URL"        # 0x293a101C65A367263141E0F354f1c6fCD190CEf3
+cast call "$GUILD" "totalSupply()(uint256)" --rpc-url "$SEPOLIA_RPC_URL"      # 0
+```
+
+Verify both sources on the explorer with solc 0.8.26, Cancun, via IR, optimizer 200 runs and `bytecode_hash = "none"`.
+
+## Deploy on Sepolia yourself
 
 Use a funded Sepolia EOA with an existing Foundry keystore account. Set `SEPOLIA_RPC_URL`, `DEPLOYER_ACCOUNT` (keystore name) and `DEPLOYER_ADDRESS` (matching public address). Simulate first by omitting `--broadcast`. To submit both deployments, run
 
