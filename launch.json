@@ -1,0 +1,17 @@
+{
+  "kind": "evm_contracts",
+  "contracts": [
+    {
+      "contract": "SepoliaMockScoreboardHook",
+      "constructorArgs": []
+    },
+    {
+      "contract": "GuildCaspr12K",
+      "constructorArgs": [
+        "$contract:SepoliaMockScoreboardHook",
+        "0x293a101C65A367263141E0F354f1c6fCD190CEf3"
+      ]
+    }
+  ],
+  "notes": "On Sepolia, GuildCaspr12K uses SepoliaMockScoreboardHook for GAME_LEADERS eligibility. The immutable authority can mint only IMD_EXCLUSIVE badges. After deployment, record both contract addresses and their deployment transaction hashes. Verify that GuildCaspr12K.scoreboardHook() returns the deployed hook address and GuildCaspr12K.authority() returns the address in the second constructor argument."
+}
